@@ -30,10 +30,10 @@ const (
 	testSecretKey     = "secretKey"
 	testToken         = "token"
 	testAccountID     = "123456789012"
-	// base64 SHA-256 sum of "accountID" - FIPS-compatible
-	testCredentialHash = "KjM0nn5gaorS4w48hFIfk3dFDPCQg+Fi4KmxSAzg+XI="
-	// Legacy base64 MD5 sum of "accountID" for backward compatibility tests
-	testLegacyCredentialHash = "MTIzNDU2Nzg5MDEy1B2M2Y8AsgTpgAmY7PhCfg=="
+	// base64 SHA-256 sum of "accessKey" - FIPS-compatible
+	testCredentialHash = "xOV45/s/9aT8cbO8tDicjEV1KKkfpLdKrQs0ipPGgGc="
+	// Legacy base64 MD5 sum of "accessKey" for backward compatibility tests
+	testLegacyCredentialHash = "YWNjZXNzS2V51B2M2Y8AsgTpgAmY7PhCfg=="
 )
 
 func testCredentialsProvider() aws.CredentialsProvider {
@@ -90,11 +90,30 @@ func TestFactoryBuildNullCache(t *testing.T) {
 
 // TestCredentialsPrefixUsesNewHash verifies that credentialsCachePrefix uses SHA-256
 func TestCredentialsPrefixUsesNewHash(t *testing.T) {
-	creds := aws.Credentials{AccountID: testAccountID}
+	creds := aws.Credentials{AccessKeyID: testAccessKey, AccountID: testAccountID}
 	prefix := credentialsCachePrefix(testRegion, creds)
 	expectedPrefix := fmt.Sprintf("%s-%s-", testRegion, testCredentialHash)
 
 	assert.Equal(t, expectedPrefix, prefix, "Cache prefix should use FIPS-compatible SHA-256 hash")
+}
+
+// TestCacheKeysAreNotSharedBetweenPrincipals verifies that two principals never share a cached token, whether they
+// are in the same account or their credentials do not report an account ID.
+func TestCacheKeysAreNotSharedBetweenPrincipals(t *testing.T) {
+	for name, accountIDs := range map[string][2]string{
+		"same account":        {testAccountID, testAccountID},
+		"no account reported": {"", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := aws.Credentials{AccessKeyID: "AKIAPRINCIPALA000000", AccountID: accountIDs[0]}
+			b := aws.Credentials{AccessKeyID: "AKIAPRINCIPALB000000", AccountID: accountIDs[1]}
+
+			assert.NotEqual(t, credentialsCachePrefix(testRegion, a), credentialsCachePrefix(testRegion, b))
+			assert.NotEqual(t, credentialsPublicCacheKey(a), credentialsPublicCacheKey(b))
+			assert.NotEqual(t, legacyCredentialsCachePrefix(testRegion, a), legacyCredentialsCachePrefix(testRegion, b))
+			assert.NotEqual(t, legacyCredentialsPublicCacheKey(a), legacyCredentialsPublicCacheKey(b))
+		})
+	}
 }
 
 // TestIsFipsMode verifies that the isFipsMode function correctly detects FIPS mode
