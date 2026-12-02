@@ -71,23 +71,25 @@ func BuildCredentialsCache(ctx context.Context, config aws.Config, cacheDir stri
 	)
 }
 
-// Determine a key prefix for a credentials cache. Because auth tokens are scoped to an account and region, rely on the
-// provided region and a hash of the AWS account ID.
+// Determine a key prefix for a credentials cache. An auth token carries the permissions of the principal that
+// requested it, not only its account, so entries must not be shared between principals. Rely on the provided region
+// and a hash of the access key, which identifies the credentials that requested the token. The account ID is not
+// enough: principals in the same account would share a token, and it is empty for credentials that do not report it.
 func credentialsCachePrefix(region string, credentials aws.Credentials) string {
-	return fmt.Sprintf("%s-%s-", region, checksum(credentials.AccountID))
+	return fmt.Sprintf("%s-%s-", region, checksum(credentials.AccessKeyID))
 }
 
 func credentialsPublicCacheKey(credentials aws.Credentials) string {
-	return fmt.Sprintf("%s-%s", ServiceECRPublic, checksum(credentials.AccountID))
+	return fmt.Sprintf("%s-%s", ServiceECRPublic, checksum(credentials.AccessKeyID))
 }
 
 // Legacy cache key functions for backward compatibility with MD5-based keys
 func legacyCredentialsCachePrefix(region string, credentials aws.Credentials) string {
-	return fmt.Sprintf("%s-%s-", region, md5Checksum(credentials.AccountID))
+	return fmt.Sprintf("%s-%s-", region, md5Checksum(credentials.AccessKeyID))
 }
 
 func legacyCredentialsPublicCacheKey(credentials aws.Credentials) string {
-	return fmt.Sprintf("%s-%s", ServiceECRPublic, md5Checksum(credentials.AccountID))
+	return fmt.Sprintf("%s-%s", ServiceECRPublic, md5Checksum(credentials.AccessKeyID))
 }
 
 // Base64 encodes a SHA-256 checksum. Used for uniqueness, not cryptographic security.
