@@ -31,6 +31,7 @@ import (
 	ecrtypes "github.com/aws/aws-sdk-go-v2/service/ecr/types"
 	"github.com/aws/aws-sdk-go-v2/service/ecrpublic"
 	ecrpublictypes "github.com/aws/aws-sdk-go-v2/service/ecrpublic/types"
+	"github.com/aws/smithy-go"
 	mock_api "github.com/awslabs/amazon-ecr-credential-helper/ecr-login/api/mocks"
 	"github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cache"
 	mock_cache "github.com/awslabs/amazon-ecr-credential-helper/ecr-login/cache/mocks"
@@ -685,6 +686,139 @@ func TestListCredentialsEmpty(t *testing.T) {
 	assert.Equal(t, auths[1].ProxyEndpoint, ecrPublicEndpoint(ecrPublicName))
 }
 
+func TestListCredentialsFetchFailures(t *testing.T) {
+	privateErr := errors.New("private ECR unavailable")
+	publicErr := errors.New("public ECR unavailable")
+	testCases := []struct {
+		name    string
+		entries []*cache.AuthEntry
+	}{
+		{name: "empty cache"},
+		{
+			name:    "malformed cache entry",
+			entries: []*cache.AuthEntry{{AuthorizationToken: "invalid:token"}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &defaultClient{
+				ecrClient: &mock_api.MockECRAPI{
+					GetAuthorizationTokenFn: func(*ecr.GetAuthorizationTokenInput) (*ecr.GetAuthorizationTokenOutput, error) {
+						return nil, privateErr
+					},
+				},
+				ecrPublicClient: &mock_api.MockECRPublicAPI{
+					GetAuthorizationTokenFn: func(*ecrpublic.GetAuthorizationTokenInput) (*ecrpublic.GetAuthorizationTokenOutput, error) {
+						return nil, publicErr
+					},
+				},
+				credentialCache: &mock_cache.MockCredentialsCache{
+					GetFn:       func(string) *cache.AuthEntry { return nil },
+					GetPublicFn: func() *cache.AuthEntry { return nil },
+					ListFn:      func() []*cache.AuthEntry { return tc.entries },
+				},
+			}
+
+			auths, err := client.ListCredentials(context.Background())
+			assert.Empty(t, auths)
+			assert.ErrorIs(t, err, privateErr)
+			assert.ErrorIs(t, err, publicErr)
+		})
+	}
+}
+
+func TestListCredentialsPublicDenied(t *testing.T) {
+	testProxyEndpoint := proxyEndpointScheme + proxyEndpoint
+	authorizationToken := base64.StdEncoding.EncodeToString([]byte(expectedUsername + ":" + expectedPassword))
+	var entries []*cache.AuthEntry
+	client := &defaultClient{
+		ecrClient: &mock_api.MockECRAPI{
+			GetAuthorizationTokenFn: func(*ecr.GetAuthorizationTokenInput) (*ecr.GetAuthorizationTokenOutput, error) {
+				return &ecr.GetAuthorizationTokenOutput{
+					AuthorizationData: []ecrtypes.AuthorizationData{{
+						ProxyEndpoint:      aws.String(testProxyEndpoint),
+						AuthorizationToken: aws.String(authorizationToken),
+						ExpiresAt:          aws.Time(time.Now().Add(12 * time.Hour)),
+					}},
+				}, nil
+			},
+		},
+		ecrPublicClient: &mock_api.MockECRPublicAPI{
+			GetAuthorizationTokenFn: func(*ecrpublic.GetAuthorizationTokenInput) (*ecrpublic.GetAuthorizationTokenOutput, error) {
+				return nil, &smithy.GenericAPIError{Code: "AccessDeniedException", Message: "access denied"}
+			},
+		},
+		credentialCache: &mock_cache.MockCredentialsCache{
+			GetFn:       func(string) *cache.AuthEntry { return nil },
+			GetPublicFn: func() *cache.AuthEntry { return nil },
+			SetFn:       func(_ string, entry *cache.AuthEntry) { entries = append(entries, entry) },
+			ListFn:      func() []*cache.AuthEntry { return entries },
+		},
+	}
+
+	auths, err := client.ListCredentials(context.Background())
+	assert.NoError(t, err)
+	assert.Equal(t, []*Auth{{
+		Username:      expectedUsername,
+		Password:      expectedPassword,
+		ProxyEndpoint: testProxyEndpoint,
+	}}, auths)
+}
+
+func TestListCredentialsEmptyResult(t *testing.T) {
+	publicErr := errors.New("public ECR unavailable")
+	testCases := []struct {
+		name      string
+		publicErr error
+	}{
+		{name: "both fetches succeed"},
+		{name: "public fetch fails", publicErr: publicErr},
+	}
+	authorizationToken := base64.StdEncoding.EncodeToString([]byte(expectedUsername + ":" + expectedPassword))
+	expiresAt := time.Now().Add(12 * time.Hour)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &defaultClient{
+				ecrClient: &mock_api.MockECRAPI{
+					GetAuthorizationTokenFn: func(*ecr.GetAuthorizationTokenInput) (*ecr.GetAuthorizationTokenOutput, error) {
+						return &ecr.GetAuthorizationTokenOutput{
+							AuthorizationData: []ecrtypes.AuthorizationData{{
+								ProxyEndpoint:      aws.String(proxyEndpointScheme + proxyEndpoint),
+								AuthorizationToken: aws.String(authorizationToken),
+								ExpiresAt:          aws.Time(expiresAt),
+							}},
+						}, nil
+					},
+				},
+				ecrPublicClient: &mock_api.MockECRPublicAPI{
+					GetAuthorizationTokenFn: func(*ecrpublic.GetAuthorizationTokenInput) (*ecrpublic.GetAuthorizationTokenOutput, error) {
+						if tc.publicErr != nil {
+							return nil, tc.publicErr
+						}
+						return &ecrpublic.GetAuthorizationTokenOutput{
+							AuthorizationData: &ecrpublictypes.AuthorizationData{
+								AuthorizationToken: aws.String(authorizationToken),
+								ExpiresAt:          aws.Time(expiresAt),
+							},
+						}, nil
+					},
+				},
+				credentialCache: cache.NewNullCredentialsCache(),
+			}
+
+			auths, err := client.ListCredentials(context.Background())
+			assert.Empty(t, auths)
+			if tc.publicErr != nil {
+				assert.ErrorIs(t, err, tc.publicErr)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
 func TestListCredentialsBadBase64AuthToken(t *testing.T) {
 	ecrClient := &mock_api.MockECRAPI{}
 	ecrPublicClient := &mock_api.MockECRPublicAPI{}
@@ -720,7 +854,7 @@ func TestListCredentialsBadBase64AuthToken(t *testing.T) {
 	}
 
 	auths, err := client.ListCredentials(context.Background())
-	assert.NoError(t, err)
+	assert.ErrorContains(t, err, "invalid token")
 	assert.NotNil(t, auths)
 	assert.Empty(t, auths)
 }
@@ -760,7 +894,7 @@ func TestListCredentialsInvalidAuthToken(t *testing.T) {
 	}
 
 	auths, err := client.ListCredentials(context.Background())
-	assert.NoError(t, err)
+	assert.ErrorContains(t, err, "invalid token")
 	assert.NotNil(t, auths)
 	assert.Empty(t, auths)
 }
