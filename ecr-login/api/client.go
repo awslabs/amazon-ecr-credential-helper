@@ -346,14 +346,17 @@ func (c *defaultClient) GetPublicCredentials(ctx context.Context, registry strin
 }
 
 func (c *defaultClient) ListCredentials(ctx context.Context) ([]*Auth, error) {
+	var fetchErrs []error
 	// prime the cache with default authorization tokens
 	_, err := c.GetCredentialsByRegistryID(ctx, "")
 	if err != nil {
 		logrus.WithError(err).Debug("couldn't get authorization token for default registry")
+		fetchErrs = append(fetchErrs, fmt.Errorf("couldn't get authorization token for default registry: %w", err))
 	}
 	_, err = c.GetPublicCredentials(ctx, ecrPublicName)
 	if err != nil {
 		logrus.WithError(err).Debug("couldn't get authorization token for public registry")
+		fetchErrs = append(fetchErrs, fmt.Errorf("couldn't get authorization token for public registry: %w", err))
 	}
 
 	auths := make([]*Auth, 0)
@@ -366,6 +369,9 @@ func (c *defaultClient) ListCredentials(ctx context.Context) ([]*Auth, error) {
 		}
 	}
 
+	if len(auths) == 0 {
+		return auths, errors.Join(fetchErrs...)
+	}
 	return auths, nil
 }
 
