@@ -137,7 +137,7 @@ github.com/aws/smithy-go/transport/http/protocol/internal/query
 github.com/aws/smithy-go/transport/http/protocol/internal/xml
 github.com/aws/smithy-go/transport/http/protocol/restjson1
 github.com/aws/smithy-go/waiter
-# github.com/docker/docker-credential-helpers v0.9.13
+# github.com/docker/docker-credential-helpers v0.9.14
 ## explicit; go 1.21
 github.com/docker/docker-credential-helpers/credentials
 # github.com/mitchellh/go-homedir v1.1.0
