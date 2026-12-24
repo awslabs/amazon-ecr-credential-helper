@@ -66,13 +66,12 @@ func (defaultClientFactory DefaultClientFactory) NewClientWithFipsEndpoint(ctx c
 		ctx,
 		userAgentLoadOption,
 		config.WithRegion(region),
-		config.WithEndpointDiscovery(aws.EndpointDiscoveryEnabled),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("loading AWS config for FIPS endpoint in %s: %w", region, err)
 	}
 
-	return defaultClientFactory.NewClientWithOptions(ctx, Options{Config: awsConfig})
+	return newClient(ctx, Options{Config: awsConfig}, withFIPSEndpoint)
 }
 
 // NewClientFromRegion uses the region to create the client
@@ -98,11 +97,24 @@ func (defaultClientFactory DefaultClientFactory) NewClient(ctx context.Context, 
 
 // NewClientWithOptions Create new client with Options
 func (defaultClientFactory DefaultClientFactory) NewClientWithOptions(ctx context.Context, opts Options) (Client, error) {
+	return newClient(ctx, opts)
+}
+
+// withFIPSEndpoint selects the FIPS endpoint for the ECR client only, because the services that supply
+// credentials do not have a FIPS endpoint in every region. The SDK rejects FIPS together with a custom
+// endpoint, so the options are left unchanged when the SDK selected a custom endpoint URL.
+func withFIPSEndpoint(o *ecr.Options) {
+	if o.BaseEndpoint == nil {
+		o.EndpointOptions.UseFIPSEndpoint = aws.FIPSEndpointStateEnabled
+	}
+}
+
+func newClient(ctx context.Context, opts Options, ecrOptFns ...func(*ecr.Options)) (Client, error) {
 	// The ECR Public API is only available in us-east-1 today
 	publicConfig := opts.Config.Copy()
 	publicConfig.Region = "us-east-1"
 	return &defaultClient{
-		ecrClient:       NewECRClientWrapper(ecr.NewFromConfig(opts.Config)),
+		ecrClient:       NewECRClientWrapper(ecr.NewFromConfig(opts.Config, ecrOptFns...)),
 		ecrPublicClient: NewECRPublicClientWrapper(ecrpublic.NewFromConfig(publicConfig)),
 		signInClient:    NewSignInClientWrapper(signin.NewFromConfig(opts.Config)),
 		credentialCache: cache.BuildCredentialsCache(ctx, opts.Config, opts.CacheDir),
