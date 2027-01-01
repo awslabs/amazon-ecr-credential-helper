@@ -44,6 +44,9 @@ type AuthEntry struct {
 // requested window.
 func (authEntry *AuthEntry) IsValid(testTime time.Time) bool {
 	validWindow := authEntry.ExpiresAt.Sub(authEntry.RequestedAt)
+	if validWindow <= 0 || !testTime.Before(authEntry.ExpiresAt) {
+		return false
+	}
 	refreshTime := authEntry.ExpiresAt.Add(-1 * validWindow / time.Duration(2))
 	return testTime.Before(refreshTime)
 }
