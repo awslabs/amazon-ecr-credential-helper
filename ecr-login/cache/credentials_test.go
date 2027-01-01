@@ -19,6 +19,14 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func TestIsValid_InvalidWindows(t *testing.T) {
+	now := time.Now()
+	for _, tc := range []struct{ requested, expires, at time.Time; want bool }{{now, now.Add(-time.Hour), now, false}, {now, now, now.Add(-time.Minute), false}, {now.Add(-2 * time.Hour), now.Add(-time.Hour), now, false}, {now, now.Add(12 * time.Hour), now.Add(12 * time.Hour), false}, {now, now.Add(12 * time.Hour), now.Add(5 * time.Hour), true}, {now, now.Add(12 * time.Hour), now.Add(7 * time.Hour), false}} {
+		entry := &AuthEntry{RequestedAt: tc.requested, ExpiresAt: tc.expires}
+		assert.Equal(t, tc.want, entry.IsValid(tc.at))
+	}
+}
+
 func TestIsValid_NewEntry(t *testing.T) {
 	authEntry := &AuthEntry{
 		RequestedAt: time.Now(),
